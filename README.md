@@ -43,7 +43,12 @@ python main.py
 
 ## 🗄️ Candidate Database Structure
 
+<<<<<<< HEAD
 The database is built on **SQLAlchemy** for reliability and future-scaling to PostgreSQL.
+=======
+- **Repository:** [[GitHub Repository PlaceHolder](https://github.com/devesssi/automated_job_agent)]
+- **Recording:** [Loom Demo Screen Recording Placeholder]
+>>>>>>> 1e6a6fc0285182c533d897e9976d65e2fc3a9b1f
 
 ### Core Models
 - **`Candidate`**: Stores primary PII (Name, Email, Socials) and structured JSON fields for `Experience` and `Education`. 
