@@ -1,0 +1,10 @@
+langchain
+langchain-core
+langchain-openai
+langgraph
+playwright
+sqlalchemy
+asyncpg
+greenlet
+pydantic-settings
+python-dotenv
