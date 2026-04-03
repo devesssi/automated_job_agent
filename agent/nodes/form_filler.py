@@ -44,8 +44,17 @@ async def form_filler_node(state: dict) -> dict:
         f_id = field.get("id", "")
         f_label = field.get("label", "")
         
-        # Save label for persistent HITL usage
-        field_metadata[f_id] = f_label
+        # Save FULL field metadata for the submit_node's multi-strategy locator
+        field_metadata[f_id] = {
+            "label": f_label,
+            "name": field.get("name", ""),
+            "html_id": field.get("html_id", ""),
+            "placeholder": field.get("placeholder", ""),
+            "aria_label": field.get("aria_label", ""),
+            "tag_name": field.get("tag_name", ""),
+            "options": field.get("options", []),
+            "type": field.get("type", ""),
+        }
         
         # Combined normalization heuristic to detect semantics
         norm_key = normalize_key(f_label) + normalize_key(f_id)

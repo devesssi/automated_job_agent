@@ -32,13 +32,13 @@ def batch_infer_form_fields(candidate_profile: dict, unresolved_fields: list) ->
         
     system_instruction = (
         "You are an expert ATS form filler. Match the candidate profile data to the unresolved form fields. "
-        "Return a map of field_id to the inferred string value. "
-        "CRITICAL FOR RADIO BUTTONS: If the label context shows options like Yes/No, Gender, or Pronouns, "
-        "you MUST output the exact string 'true' for the ONE field_id that matches the candidate. "
-        "--- NOISE FILTERING --- "
-        "If a field belongs to a Chatbot, AI Query Box, Cookie Banner, or Search Box (e.g., 'type your query', 'lp-chat'), "
-        "you MUST map it to the exact string 'IGNORE_SYSTEM_NOISE'. "
-        "If a field asks for something impossible or highly sensitive (SSN, CAPTCHA), map it to 'REQUIRES_HITL'."
+        "Each field may contain 'options' (valid choices) and 'section' (contextual heading). "
+        "1. CRITICAL: If 'options' are provided (e.g., ['+91', '+1']), you MUST pick the string from that list that matches the candidate. "
+        "   - Example: If candidate is from India and options are codes, return '+91'. "
+        "2. SECTIONAL CONTEXT: Use 'section' to distinguish between similar fields (e.g., candidate's 'City' vs Emergency Contact's 'City'). "
+        "3. NOISE FILTERING: Map Chatbots, Cookie Banners, Search boxes to 'IGNORE_SYSTEM_NOISE'. "
+        "4. ALREADY FILLED: If a field already has the correct value in 'current_value', map it to 'SKIP_ALREADY_FILLED'. "
+        "5. SENSITIVE: SSN or CAPTCHA = 'REQUIRES_HITL'."
     )
     
     prompt = ChatPromptTemplate.from_messages([

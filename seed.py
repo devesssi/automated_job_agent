@@ -11,11 +11,11 @@ CANDIDATE_PROFILE = {
     "portfolio_url": "https://deveshtiwari.me",
     "summary": "AI/ML Software Engineer specializing in Reinforcement Learning, autonomous agents, and deep technical engineering. Monad Web3 Hackathon 2nd Prize Winner.",
     "education": [
-        {"degree": "B.S. Engineering", "school": "Shree L R Tiwari College of Engineering", "start_year": "2020", "end_year": "2024"}
+        {"degree": "engineer", "school": "mumbai", "discipline": "Computer Science" ,"start_year": "2020", "end_year": "2024"}
     ],
     "work_history": [
         {
-            "title": "Project Lead & ML Engineer", 
+            "title": "Project Lead & ML Engineer",      
             "company": "Personal/Hackathon Projects", 
             "start_date": "2023-01", 
             "end_date": "Present", 
@@ -34,7 +34,7 @@ CUSTOM_ANSWERS = {
     "race": "Asian",
     "country": "India",
     "residence": "India",
-    "veteran_status": "No, I am not a veteran",
+    "veteran_status": "i am not a protected veteran",
     "disability_status": "No, I do not have a disability"
 }
 

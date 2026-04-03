@@ -12,34 +12,61 @@ def extract_form_fields_from_dom(html_content: str) -> list:
         if tag_type in ['hidden', 'submit', 'button', 'file']:
             continue
             
-        field_id = tag.get('id') or tag.get('name') or ""
+        raw_id = tag.get('id', '')
+        raw_name = tag.get('name', '')
+        field_id = raw_id or raw_name or ""
         field_class = " ".join(tag.get('class', []))
         
-        # --- NOISE FILTER: Ignore Chatbots, Cookie Banners, Search boxes ---
-        noise_patterns = ['chatbot', 'chat-widget', 'aiquery', 'cookie', 'search', 'lp-chat', 'feedback']
-        is_noise = any(p in field_id.lower() or p in field_class.lower() for p in noise_patterns)
-        if is_noise:
+        # --- NOISE FILTER ---
+        noise_patterns = [
+            'chatbot', 'chat-widget', 'aiquery', 'cookie', 'search', 
+            'lp-chat', 'feedback', 'ot-group', 'id_c000', 'tracking', 
+            'analytics', 'googletagmanager', 'survey', 'smsConsent',
+            'consent', 'gdpr', 'optanon', 'OneTrust'
+        ]
+        combined = (field_id + field_class).lower()
+        if any(p.lower() in combined for p in noise_patterns):
             continue
             
         if not field_id:
             continue
-            
-        label_text = tag.get('placeholder') or tag.get('aria-label') or ""
         
-        if tag.get('id'):
-            label = soup.find('label', attrs={'for': tag.get('id')})
-            if label:
-                label_text = label.get_text(separator=' ', strip=True)
-                
+        # --- Label Resolution (multi-strategy) ---
+        placeholder = tag.get('placeholder', '')
+        aria_label = tag.get('aria-label', '')
+        label_text = ""
+        
+        # Strategy 1: <label for="id">
+        if raw_id:
+            label_tag = soup.find('label', attrs={'for': raw_id})
+            if label_tag:
+                label_text = label_tag.get_text(separator=' ', strip=True)
+        
+        # Strategy 2: Wrapping <label> parent
         if not label_text:
             parent_label = tag.find_parent('label')
             if parent_label:
                 label_text = parent_label.get_text(separator=' ', strip=True)
+        
+        # Strategy 3: aria-label
+        if not label_text:
+            label_text = aria_label
+            
+        # Strategy 4: placeholder
+        if not label_text:
+            label_text = placeholder
+        
+        # Strategy 5: Previous sibling label or span
+        if not label_text:
+            prev_sib = tag.find_previous_sibling(['label', 'span', 'div'])
+            if prev_sib:
+                label_text = prev_sib.get_text(strip=True)
                 
+        # Final fallback: use the id/name itself
         if not label_text:
             label_text = field_id
             
-        # Contextualize Radio/Checkbox fields with their overarching questions
+        # Contextualize Radio/Checkbox
         if tag_type in ['radio', 'checkbox']:
             parent_fieldset = tag.find_parent(['fieldset', 'div'])
             if parent_fieldset:
@@ -51,10 +78,38 @@ def extract_form_fields_from_dom(html_content: str) -> list:
                     prev_h = tag.find_previous(['h3', 'h4']).get_text(separator=' ', strip=True)
                     label_text = f"{prev_h} ({label_text})"
             
+        # --- State Awareness ---
+        current_value = tag.get('value', '') or tag.get_text(strip=True) or ""
+        
+        # --- Option Extraction ---
+        options = []
+        if tag.name == 'select':
+            options = [opt.get_text(strip=True) for opt in tag.find_all('option') if opt.get_text(strip=True)]
+        elif tag_type in ['radio', 'checkbox']:
+            parent_fieldset = tag.find_parent(['fieldset', 'div'])
+            if parent_fieldset:
+                options = [l.get_text(strip=True) for l in parent_fieldset.find_all('label') if l.get_text(strip=True)]
+        
+        # --- Section Context ---
+        section_context = ""
+        prev_heading = tag.find_previous(['h1', 'h2', 'h3', 'h4', 'legend', 'strong'])
+        if prev_heading:
+            section_context = prev_heading.get_text(strip=True)
+            
         fields.append({
             "id": field_id,
+            "name": raw_name,
+            "html_id": raw_id,
             "label": label_text,
-            "type": tag.name if tag.name != 'input' else tag_type
+            "placeholder": placeholder,
+            "aria_label": aria_label,
+            "tag_name": tag.name,
+            "type": tag.name if tag.name != 'input' else tag_type,
+            "current_value": current_value,
+            "options": options,
+            "section": section_context,
+            "role": tag.get('role', ''),
+            "aria_haspopup": tag.get('aria-haspopup', '')
         })
         
     return fields
@@ -117,7 +172,7 @@ def minify_ats_dom(html_content: str) -> str:
         comment.extract()
 
     # 3. Strip all attributes except essential ones
-    allowed_attrs = ['id', 'name', 'type', 'placeholder', 'aria-label', 'for', 'value', 'class']
+    allowed_attrs = ['id', 'name', 'type', 'placeholder', 'aria-label', 'for', 'value', 'class', 'role', 'aria-haspopup', 'aria-expanded']
     for tag in soup.find_all(True):
         attrs = dict(tag.attrs)
         for attr in attrs:

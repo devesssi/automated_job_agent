@@ -30,9 +30,15 @@ async def test_orchestrator():
             "custom_answers": {a.question_key: a.answer_value for a in candidate.custom_answers}
         }
     
+    # Dynamic URL Input
+    user_url = input("\n🔗 Enter the Job Application URL: ").strip()
+    if not user_url.startswith("http"):
+        print("Invalid URL. Please include http/https.")
+        return
+
     # True initialization with real-world target
     initial_state = {
-        "current_job_url": "https://texas-teachers-of-tomorrow-llc.viewpointhr-ats.com/job/1003526/automation-applied-ai-engineer?s=lif",
+        "current_job_url": user_url,
         "candidate_profile": candidate_dict,
         "application_status": "started",
         "form_fields_remaining": [],
@@ -53,11 +59,19 @@ async def test_orchestrator():
         if "filled_form_data" in final_state:
             for k,v in final_state["filled_form_data"].items():
                 print(f"{k.ljust(25)} -> {v}")
-        print("--------------------------------------------------")
-        print(f"TERMINATING ROUTER STATUS: {final_state.get('application_status')}")
+        print("\n\n############################################################")
+        print(" ### ACTION REQUIRED: Solve the CAPTCHA in the browser! ###")
+        print(" ### Then click the 'Submit' button manually.           ###")
+        print("############################################################")
+        
+        # Keep process alive so browser doesn't close
+        input("\n[STAY-ALIVE] Press Enter to exit when you are done with the application...")
+        
     except Exception as e:
         print(f"Execution Failed: {e}")
     finally:
+        # Only shutdown if explicitly finished
+        print("[Browser] Shutting down...")
         await browser_instance.close()
 
 if __name__ == "__main__":

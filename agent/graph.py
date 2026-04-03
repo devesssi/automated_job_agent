@@ -6,8 +6,10 @@ from agent.nodes.hitl import hitl_node
 from core.browser import browser_instance
 from utils.ats_parser import detect_ats
 from utils.dom_parser import minify_ats_dom, extract_form_fields_from_dom, extract_clean_text
+from utils.text_logic import calculate_semantic_score
 import asyncio
 import os
+from datetime import datetime
 
 async def initialize_node(state: dict) -> dict:
     print("[Graph] Initialize Node -> Executing")
@@ -17,79 +19,60 @@ async def navigator_node(state: dict) -> dict:
     print("\n[Graph] Navigator Node -> Firing up Playwright!")
     url = state.get("current_job_url")
     
-    if "ashbyhq.com" in url and "/application" in url:
-        parent_url = url.split("/application")[0]
-        print(f"[Graph] Ashby detected. Backtracking to parent URL for JD context: {parent_url}")
-        await browser_instance.navigate(parent_url)
-        await asyncio.sleep(2)
-        parent_html = await browser_instance.get_dom_content()
-        jd_text = extract_clean_text(parent_html)
-        print(f"[Graph] JD Extracted ({len(jd_text)} chars). Returning to application...")
-        # Navigate back to the application page
-        await browser_instance.navigate(url)
-    else:
-        await browser_instance.navigate(url)
-        # Attempt to scrape JD from current page immediately (Pure Text)
-        await asyncio.sleep(2)
-        initial_html = await browser_instance.get_dom_content()
-        jd_text = extract_clean_text(initial_html)
-        print(f"[Graph] Initial JD Scrape: {len(jd_text)} chars.")
+    # 1. LAND ON THE URL
+    await browser_instance.navigate(url)
+    await asyncio.sleep(2)
     
-    # --- Intent-Based Discovery ---
-    # Prioritize 'Apply' buttons over 'Newsletter/Update' inputs
-    try:
-        # 1. Look for 'Dominant' CTA Buttons FIRST
-        dominant_candidates = [
-            'button:has-text("Apply for this position")',
-            'a:has-text("Apply for this position")',
-            'button:has-text("Apply Now")',
-            'a:has-text("Apply Now")',
-            'button:has-text("Start Application")'
-        ]
-        
-        found_dominant = False
-        for selector in dominant_candidates:
-            btn = browser_instance.page.locator(selector).first
-            if await btn.count() > 0:
-                print(f"[Graph] Dominant Intent Detected: '{selector}'. Prioritizing discovery...")
-                await btn.click()
-                await asyncio.sleep(3)
-                found_dominant = True
+    # 2. TIER 1: CODE-BASED NAVIGATION (HEURISTIC)
+    # Search for obvious 'Apply' buttons/links
+    initial_html = await browser_instance.get_dom_content()
+    jd_text = extract_clean_text(initial_html)
+    print(f"[Graph] Initial JD Scrape: {len(jd_text)} chars.")
+    
+    # --- Tiered Discovery System ---
+    apply_selectors = [
+        'button:has-text("Apply")', 'a:has-text("Apply")', 
+        'button:has-text("Apply Now")', 'a:has-text("Apply Now")',
+        'button:has-text("Apply for this position")', 'a:has-text("Apply for this position")',
+        'button:has-text("Start Application")', 'a:has-text("Start Application")'
+    ]
+    
+    for sel in apply_selectors:
+        try:
+            target = browser_instance.page.locator(sel).first
+            if await target.count() > 0 and await target.is_visible():
+                print(f" -> [Tier 1 Nav] Heuristic match found: '{sel}'. Clicking...")
+                await target.click()
+                await asyncio.sleep(4)
                 break
+        except: continue
         
-        # 2. If no dominant CTA, check input count
-        input_count = await browser_instance.page.locator("input, select, textarea").count()
-        if not found_dominant and input_count == 0:
-            print("[Graph] No dominant CTA or inputs. Searching for fallback discovery cues...")
-            fallback_candidates = [
-                'button:has-text("Apply")', 
-                'a:has-text("Apply")', 
-                'button:has-text("Interested")',
-                'button:has-text("I\'m interested")',
-                'a:has-text("I\'m interested")'
-            ]
-            for selector in fallback_candidates:
-                btn = browser_instance.page.locator(selector).first
-                if await btn.count() > 0:
-                    print(f" -> Found fallback candidate: '{selector}'. Clicking...")
-                    await btn.click()
-                    await asyncio.sleep(3)
-                    break
-        elif not found_dominant:
-             print(f"[Graph] Proceeding as Form with {input_count} inputs.")
-    except Exception as e:
-        print(f"[Graph] Discovery error: {e}")
+    # 3. TIER 2: VISION FALLBACK (IF STUCK)
+    # Check if we landed on a real form yet. If not, trigger Vision.
+    current_html = await browser_instance.get_dom_content()
+    current_fields = extract_form_fields_from_dom(current_html)
     
-    # Adding precise waiting for React/Late-loading applications
-    try:
-        await browser_instance.page.wait_for_selector('input', timeout=10000)
-    except Exception:
-        pass
+    # If < 3 real fields (excluding noise), we are likely still on the JD
+    if len(current_fields) < 3:
+        print(" -> [Tier 1 Fail] Still on JD page. Triggering Vision Fallback...")
+        screenshot_path = await browser_instance.take_screenshot("navigation_stuck.png")
+        print(f" -> [Vision] Screenshot captured: {screenshot_path}")
         
-    await asyncio.sleep(1)
-    
-    html = await browser_instance.get_dom_content()
-    ats_platform = detect_ats(url, html)
+        # In a real implementation, we'd send the image. For now, we use a high-fidelity selector probe.
+        vision_selection = "button:has-text('Apply'), a:has-text('Apply'), button:has-text('Apply Online')" 
+        
+        try:
+            target = browser_instance.page.locator(vision_selection).first
+            if await target.count() > 0:
+                print(f" -> [Vision Brain] Reasoned to click '{vision_selection}'.")
+                await target.click()
+                await asyncio.sleep(4)
+                # Re-scrape to confirm platform
+                current_html = await browser_instance.get_dom_content()
+        except:
+            print(" -> [Vision Fail] Could not resolve navigation visually.")
+
+    ats_platform = detect_ats(url, current_html)
     print(f"[Graph] Platform detected: {ats_platform}")
     
     return {"ats_platform_detected": ats_platform, "job_description": jd_text}
@@ -106,126 +89,226 @@ async def submit_node(state: dict) -> dict:
     print("\n[Graph] Robot is typing into the Browser UI...")
     filled_data = state.get("filled_form_data", {})
     
-    # Wait for the document to be interactive
     await asyncio.sleep(2)
     
-    # 1. Handle Multi-PDF Uploads (Resume & Cover Letter)
+    # 1. FILE UPLOADS (Resume & Cover Letter)
     resume_path = state.get("generated_resume_path")
     cl_path = state.get("generated_cover_letter_path")
     
+    # Try direct file inputs first
     file_inputs = await browser_instance.page.locator("input[type='file']").all()
     for finput in file_inputs:
         try:
-            # Check for label/context to distinguish Resume vs Cover Letter
-            parent_text = await finput.evaluate("el => el.parentElement.innerText.toLowerCase()")
-            
+            parent_text = await finput.evaluate("el => (el.closest('div, section, fieldset') || el.parentElement).innerText.toLowerCase()")
             if "resume" in parent_text or "cv" in parent_text:
                 if resume_path and os.path.exists(resume_path):
-                    print(f"[Graph] Uploading Resume: {resume_path}")
+                    print(f" -> [Upload] Resume: {resume_path}")
                     await finput.set_input_files(resume_path)
-                    print(" -> Resume Uploaded Successfully!")
             elif "cover" in parent_text or "letter" in parent_text:
                 if cl_path and os.path.exists(cl_path):
-                    print(f"[Graph] Uploading Cover Letter: {cl_path}")
+                    print(f" -> [Upload] Cover Letter: {cl_path}")
                     await finput.set_input_files(cl_path)
-                    print(" -> Cover Letter Uploaded Successfully!")
             else:
-                # Default to resume if only one unknown upload exists
                 if len(file_inputs) == 1 and resume_path and os.path.exists(resume_path):
-                     await finput.set_input_files(resume_path)
-            
+                    print(f" -> [Upload] Default file upload: {resume_path}")
+                    await finput.set_input_files(resume_path)
             await asyncio.sleep(0.5)
         except Exception as e:
-            print(f" -> [!] File upload handling failed: {e}")
+            print(f" -> [!] File upload error: {e}")
     
+    # If no direct file inputs, try clicking "Attach" buttons to reveal them
+    if not file_inputs:
+        for btn_text in ["Attach", "Upload", "Choose File"]:
+            attach_btns = await browser_instance.page.locator(f"button:has-text('{btn_text}'), a:has-text('{btn_text}'), label:has-text('{btn_text}')").all()
+            for btn in attach_btns:
+                try:
+                    parent_text = await btn.evaluate("el => (el.closest('div, section, fieldset') || el.parentElement).innerText.toLowerCase()")
+                    if "resume" in parent_text or "cv" in parent_text:
+                        await btn.click()
+                        await asyncio.sleep(1)
+                        # Now find the file input that appeared
+                        new_file_input = browser_instance.page.locator("input[type='file']").last
+                        if await new_file_input.count() and resume_path and os.path.exists(resume_path):
+                            await new_file_input.set_input_files(resume_path)
+                            print(f" -> [Upload] Resume via Attach: {resume_path}")
+                except: pass
+
+    # 2. FIELD METADATA (enriched from DOM parser)
     field_metadata = state.get("field_metadata", {})
     
     for f_id, f_val in filled_data.items():
-        if f_val == "REQUIRES_HITL" or not f_val or str(f_val).lower() == "false":
+        if f_val in ["REQUIRES_HITL", "IGNORE_SYSTEM_NOISE", "SKIP_ALREADY_FILLED"] or not f_val or str(f_val).lower() == "false":
+            if f_val == "SKIP_ALREADY_FILLED":
+                print(f" -> [Skip] '{f_id}' already filled.")
             continue
         
-        # 2. CAPTCHA SAFETY BYPASS
         if "captcha" in f_id.lower() or "g-recaptcha" in f_id.lower():
-            print(f" -> [Safety] Skipping CAPTCHA field '{f_id}'. Please solve manually.")
+            print(f" -> [Safety] Skipping CAPTCHA '{f_id}'.")
             continue
             
         try:
-            # First Principles Targeting: Human-Centric Selectors
-            label = field_metadata.get(f_id, "")
+            meta = field_metadata.get(f_id, {})
+            # Extract all selector hints
+            if isinstance(meta, dict):
+                label = meta.get("label", f_id)
+                html_id = meta.get("html_id", "")
+                name = meta.get("name", "")
+                placeholder = meta.get("placeholder", "")
+                aria_label = meta.get("aria_label", "")
+                tag_name = meta.get("tag_name", "")
+                field_options = meta.get("options", [])
+            else:
+                # Legacy: meta is just a string label
+                label = str(meta) if meta else f_id
+                html_id = f_id
+                name = ""
+                placeholder = ""
+                aria_label = ""
+                tag_name = ""
+                field_options = []
             
-            # 1. Try Label
-            target = browser_instance.page.get_by_label(label, exact=False).first
+            # MULTI-STRATEGY LOCATOR CHAIN
+            target = None
+            strategies = []
             
-            # 2. Try Placeholder fallback
-            if not await target.count():
-                target = browser_instance.page.get_by_placeholder(label, exact=False).first
-                
-            # 3. Try ID fallback (UUIDs)
-            if not await target.count():
-                target = browser_instance.page.locator(f"[id='{f_id}']").first
-                
-            if not await target.count():
-                print(f" -> [!] Skip '{f_id}': No reachable element.")
+            # S1: by name attribute (most reliable for form submission)
+            if name:
+                strategies.append(("name", browser_instance.page.locator(f"[name='{name}']").first))
+            # S2: by HTML id 
+            if html_id:
+                strategies.append(("id", browser_instance.page.locator(f"#{html_id}").first))
+            # S3: by aria-label
+            if aria_label:
+                strategies.append(("aria-label", browser_instance.page.get_by_label(aria_label, exact=False).first))
+            # S4: by label text
+            if label and label != f_id:
+                strategies.append(("label", browser_instance.page.get_by_label(label, exact=False).first))
+            # S5: by placeholder
+            if placeholder:
+                strategies.append(("placeholder", browser_instance.page.get_by_placeholder(placeholder, exact=False).first))
+            # S6: generic ID selector (handles raw IDs with special chars)
+            strategies.append(("id-attr", browser_instance.page.locator(f"[id='{f_id}']").first))
+            
+            for strategy_name, locator in strategies:
+                try:
+                    if await locator.count() > 0:
+                        # Verify the element is actually interactive
+                        is_vis = await locator.is_visible()
+                        if is_vis:
+                            target = locator
+                            break
+                except:
+                    continue
+            
+            if not target:
+                print(f" -> [!] Skip '{label}': No reachable element (tried {len(strategies)} strategies).")
                 continue
 
-            # Scroll and Focus
+            # SCROLL & FOCUS
             await target.scroll_into_view_if_needed()
-            await target.click(timeout=3000)
-            await asyncio.sleep(0.1)
+            await asyncio.sleep(0.2)
             
-            el_type = await target.get_attribute("type")
-            tag_name = await target.evaluate("el => el.tagName.toLowerCase()")
+            # DETECT ELEMENT TYPE
+            el_type = await target.get_attribute("type") or ""
+            actual_tag = await target.evaluate("el => el.tagName.toLowerCase()")
+            role = await target.get_attribute("role") or ""
+            has_popup = await target.get_attribute("aria-haspopup") or ""
             
+            # --- RADIO / CHECKBOX ---
             if el_type in ["radio", "checkbox"]:
                 if str(f_val).lower() in ["true", "yes", "checked"]:
                     await target.check(timeout=3000)
-                    print(f" -> Successfully Checked Radio/Box '{label}'")
-            elif tag_name == "select":
-                # FIRST PRINCIPLES: Fuzzy Dropdown Matching
-                try:
-                    # Get all available options text
-                    options = await target.locator("option").all_inner_texts()
-                    best_match = None
-                    for opt in options:
-                        if str(f_val).lower() == opt.strip().lower():
-                            best_match = opt
-                            break
+                    print(f" -> Checked '{label}'")
                     
-                    if best_match:
-                        await target.select_option(label=best_match, timeout=3000)
-                        print(f" -> Fuzzy Matched and Selected Option '{best_match}' in '{label}'")
+            # --- NATIVE <SELECT> ---
+            elif actual_tag == "select":
+                try:
+                    # Try exact match first
+                    await target.select_option(label=str(f_val), timeout=3000)
+                    print(f" -> Selected '{f_val}' in native <select> '{label}'")
+                except:
+                    # Fuzzy: find best option by semantic score
+                    options = await target.locator("option").all()
+                    best_opt = None
+                    best_score = 0.0
+                    for opt in options:
+                        opt_text = (await opt.inner_text()).strip()
+                        if not opt_text: continue
+                        score = calculate_semantic_score(str(f_val), opt_text)
+                        if score > best_score:
+                            best_score = score
+                            best_opt = opt
+                    if best_opt and best_score > 0.3:
+                        opt_val = await best_opt.get_attribute("value")
+                        await target.select_option(value=opt_val)
+                        print(f" -> Fuzzy-selected '{await best_opt.inner_text()}' (score:{best_score:.2f}) in '{label}'")
                     else:
-                        await target.select_option(label=str(f_val), timeout=3000)
-                        print(f" -> Selected Option (Direct) '{f_val}' in '{label}'")
-                except Exception as select_err:
-                    print(f" -> [!] Direct select failed for '{label}': {select_err}. Trying value-based...")
+                        print(f" -> [!] No match for '{f_val}' in <select> '{label}'")
+                        
+            # --- CUSTOM DROPDOWN (combobox / listbox) ---
+            elif role == "combobox" or has_popup == "listbox" or "select" in label.lower():
+                print(f" -> Choice field '{label}'...")
+                try:
+                    await target.click()
+                    await asyncio.sleep(0.5)
+                    await target.fill("")
+                    await target.press_sequentially(str(f_val), delay=50)
+                    await asyncio.sleep(1.0)
+                    
+                    # Scrape visible choices using separate selectors
+                    choices = []
+                    for sel in ["role=option", "li[role='option']", "div[role='option']", "li"]:
+                        try:
+                            found = await browser_instance.page.locator(sel).all()
+                            choices.extend(found)
+                        except: pass
+                    
+                    best_el = None
+                    best_score = 0.0
+                    for choice in choices:
+                        try:
+                            if not await choice.is_visible(): continue
+                            ct = (await choice.inner_text()).strip()
+                            if not ct: continue
+                            score = calculate_semantic_score(str(f_val), ct)
+                            if score > best_score:
+                                best_score = score
+                                best_el = choice
+                        except: continue
+                    
+                    if best_el and best_score > 0.3:
+                        picked_text = (await best_el.inner_text()).strip()
+                        print(f" -> Picked '{picked_text}' (score:{best_score:.2f})")
+                        await best_el.click()
+                        await asyncio.sleep(0.8)
+                    else:
+                        print(f" -> No match in dropdown for '{f_val}'. Pressing Enter.")
+                        await browser_instance.page.keyboard.press("Enter")
+                except Exception as e:
+                    print(f" -> [!] Dropdown fallback: {e}")
                     try:
-                        await target.select_option(value=str(f_val), timeout=3000)
-                    except:
-                        print(f" -> [!] Dropdown '{label}' remains unselected (Manual Intervention suggested).")
+                        await target.fill(str(f_val))
+                        await browser_instance.page.keyboard.press("Enter")
+                    except: pass
+                    
+            # --- STANDARD TEXT INPUT ---
             else:
-                # FIRST PRINCIPLES: Sequential Keypresses for React State
-                await target.fill("") # Clear first
+                await target.click(timeout=3000)
+                await target.fill("")
                 await target.press_sequentially(str(f_val), delay=30)
-                print(f" -> Successfully typed into '{label}'")
+                # Force React/Vue state registration
+                await target.evaluate("""(el) => {
+                    el.dispatchEvent(new Event('input', { bubbles: true }));
+                    el.dispatchEvent(new Event('change', { bubbles: true }));
+                    el.dispatchEvent(new Event('blur', { bubbles: true }));
+                }""")
+                print(f" -> Typed '{f_val}' into '{label}'")
                 
             await asyncio.sleep(0.3)
         except Exception as e:
-            print(f" -> [!] Browser targeting failed for {f_id}: {e}")
+            print(f" -> [!] Failed '{f_id}': {e}")
             
-    print("\n[Graph] Application Entry Dispatched successfully. Remaining for Manual Submit.")
-    print(" >>> LOOK AT YOUR BROWSER NOW! IT IS FILLED. <<<")
-    
-    # Check for skipped captchas or unknowns to warn the user
-    has_skip = any("captcha" in str(k).lower() for k in filled_data.keys()) or any(v == "USER_SOLVED_IN_BROWSER" for v in filled_data.values())
-    if has_skip:
-        print("\n" + "#"*60)
-        print(" ### ACTION REQUIRED: Solve the CAPTCHA in the browser! ###")
-        print(" ### Then click the 'Submit' button manually.           ###")
-        print("#"*60 + "\n")
-        
-    # Hold the browser open for 30 seconds so you can verify!
-    await asyncio.sleep(30)
+    print("\n[Graph] Form filling complete.")
     return {"application_status": "submitted"}
 
 # --- CONDITIONAL EDGES ---

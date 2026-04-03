@@ -73,6 +73,17 @@ class BrowserManager:
             return await target.content()
         return ""
 
+    async def take_screenshot(self, name: str = "debug_screenshot.png") -> str:
+        """Captures a screenshot of the current page for visual reasoning."""
+        if not self.page:
+            return ""
+        
+        # Ensure the directory exists
+        os.makedirs("output/screenshots", exist_ok=True)
+        path = f"output/screenshots/{name}"
+        await self.page.screenshot(path=path, full_page=True)
+        return path
+
     async def close(self):
         """Cleanly shut down the browser and playwright instance."""
         print("[Browser] Shutting down gracefully...")
