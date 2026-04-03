@@ -27,7 +27,7 @@ This project was built to address the unreliability of purely deterministic scra
 
 ## Demo & Execution
 
-- **Repository:** [GitHub Repository PlaceHolder]
+- **Repository:** [[GitHub Repository PlaceHolder](https://github.com/devesssi/automated_job_agent)]
 - **Recording:** [Loom Demo Screen Recording Placeholder]
 
 ### Setup Instructions
